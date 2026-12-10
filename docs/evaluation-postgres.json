@@ -1,0 +1,64 @@
+{
+  "environment": "Docker Linux; PostgreSQL 16; pgvector 0.8.7; Redis; Demo planner; lexical embeddings; no external AI call",
+  "workflows": [
+    {
+      "request": "Phân tích doanh thu tháng này và so sánh với tháng trước.",
+      "status": "completed",
+      "accept_seconds": 0.017,
+      "stream_first_byte_seconds": 0.006,
+      "first_useful_seconds": 0.532,
+      "complete_seconds": 0.533,
+      "tool_calls": 3
+    },
+    {
+      "request": "Kiểm tra sản phẩm sắp hết hàng.",
+      "status": "completed",
+      "accept_seconds": 0.025,
+      "stream_first_byte_seconds": 0.006,
+      "first_useful_seconds": 0.541,
+      "complete_seconds": 0.541,
+      "tool_calls": 1
+    },
+    {
+      "request": "Tóm tắt chính sách nghỉ phép và dẫn nguồn.",
+      "status": "completed",
+      "accept_seconds": 0.032,
+      "stream_first_byte_seconds": 0.005,
+      "first_useful_seconds": 1.05,
+      "complete_seconds": 1.051,
+      "tool_calls": 1
+    },
+    {
+      "request": "Tạo báo cáo doanh thu theo danh mục.",
+      "status": "completed",
+      "accept_seconds": 0.017,
+      "stream_first_byte_seconds": 0.004,
+      "first_useful_seconds": 0.532,
+      "complete_seconds": 0.533,
+      "tool_calls": 3
+    }
+  ],
+  "retrieval": [
+    {
+      "query": "chính sách nghỉ phép",
+      "top5_contains_expected": true,
+      "seconds": 0.016
+    },
+    {
+      "query": "ngưỡng cảnh báo tồn kho",
+      "top5_contains_expected": true,
+      "seconds": 0.008
+    },
+    {
+      "query": "báo cáo doanh thu",
+      "top5_contains_expected": true,
+      "seconds": 0.007
+    }
+  ],
+  "limitations": [
+    "Small fixed seed dataset only.",
+    "Not a 10,000 chunk pgvector benchmark.",
+    "No Connected Mode/provider latency claim.",
+    "No availability or concurrent PostgreSQL approval claim."
+  ]
+}

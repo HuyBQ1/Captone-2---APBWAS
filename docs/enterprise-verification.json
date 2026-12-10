@@ -1,0 +1,46 @@
+{
+  "date": "2026-11-02",
+  "company": "Nova Commerce",
+  "schema_version": "0003",
+  "schema": {
+    "tables": 26,
+    "columns": 178,
+    "foreign_keys": 27
+  },
+  "backend_full_suite": {
+    "passed": 86,
+    "skipped": 0,
+    "database": "PostgreSQL 16 / pgvector 0.8.7"
+  },
+  "enterprise_api_recheck": {
+    "passed": 10
+  },
+  "playwright": {
+    "passed": 14
+  },
+  "main_smoke": {
+    "roles_verified": [
+      "Admin",
+      "Manager",
+      "Employee"
+    ],
+    "temporary_password_enforced": true,
+    "demo_login_disabled": true,
+    "desktop_mobile_verified": true,
+    "audit_integrity": true
+  },
+  "restore_check": {
+    "tables": 26,
+    "users": 6,
+    "active_users": 3,
+    "workflows": 28,
+    "schema_version": "0003",
+    "target": "separate isolated database, never production"
+  },
+  "external_ai_calls_during_upgrade": 0,
+  "limits": [
+    "SMTP/domain not configured; activation links delivered manually.",
+    "Current deployment is local Docker; production TLS/availability not verified.",
+    "Existing sample business records remain labeled sample data."
+  ]
+}

@@ -1,0 +1,249 @@
+{
+  "library": "nova-commerce-word-library-1.1",
+  "version": "1.1",
+  "documents": [
+    {
+      "code": "NC-HR-002",
+      "old_id": "0279f7fa-26e4-49f9-8036-a13a522851a0",
+      "new_id": "aa739abd-e715-4db5-8b29-3ce66ec999b4",
+      "name": "[NC-HR-002] Quy trình đăng ký nghỉ và bàn giao công việc.docx",
+      "scope": "all",
+      "sha256": "45083162e7d5eb8b428175647fe80afdf36e0bb771ae80eeafc5b42ce694eaa7"
+    },
+    {
+      "code": "NC-OPS-002",
+      "old_id": "055ba2cb-eea3-4159-ab90-552cc60d455b",
+      "new_id": "eb03df01-4a0c-4a55-9ae2-26b19084472f",
+      "name": "[NC-OPS-002] Quy trình bàn giao và theo dõi thiết bị nội bộ.docx",
+      "scope": "Manager",
+      "sha256": "2e9092fc231e3340041be36b833f2db44180235548813c5586221c7846c3e080"
+    },
+    {
+      "code": "NC-FIN-002",
+      "old_id": "0e6a97ca-8781-4e66-9ffb-1ce7a09908c7",
+      "new_id": "cd070016-ea69-41ab-9963-7fe846300bc1",
+      "name": "[NC-FIN-002] Quy trình đối soát và chốt số liệu cuối kỳ.docx",
+      "scope": "Manager",
+      "sha256": "548331a039088c7b28a1be70d90f32a9007c19d6956173a04156e8e26a8a8b11"
+    },
+    {
+      "code": "NC-ORG-001",
+      "old_id": "0eb31a47-8f4f-4653-a697-b203acf65590",
+      "new_id": "c21ec8e7-2c04-42ca-a7bd-cf4802a3f69e",
+      "name": "[NC-ORG-001] Sổ tay cơ cấu và phối hợp vận hành.docx",
+      "scope": "all",
+      "sha256": "c33bc18b757ab320ce9424a643e862a2c789d37b2aa88999e5d6a14dd32316e6"
+    },
+    {
+      "code": "NC-SAL-003",
+      "old_id": "104d1b61-0627-4af4-9b48-79d997a02e90",
+      "new_id": "ec790db6-8623-4ca0-b832-bc25d6e78be7",
+      "name": "[NC-SAL-003] Quy trình tiếp nhận đổi trả và khiếu nại.docx",
+      "scope": "all",
+      "sha256": "5030170799768dbb1a6406e67cbcf8e8859b8ff9233a7ce66f03ee6bf6f3498b"
+    },
+    {
+      "code": "NC-WH-002",
+      "old_id": "16dd9a61-1a02-4697-8c14-3898fc9e89cc",
+      "new_id": "9f50cda0-76c9-4fc2-88dd-45e481bd2987",
+      "name": "[NC-WH-002] Quy trình theo dõi tồn kho và bổ sung hàng.docx",
+      "scope": "Manager",
+      "sha256": "cddef7240216b73bd7a6c50b05990d1bb5943b0d29968ff14d6148b739b1b18a"
+    },
+    {
+      "code": "NC-OPS-001",
+      "old_id": "16e0ecd3-fef0-4e24-a3f5-29186a6b2df4",
+      "new_id": "d166f19f-ea6e-4633-b355-c80087f9774c",
+      "name": "[NC-OPS-001] Quy trình chuẩn bị và bàn giao hàng hóa.docx",
+      "scope": "all",
+      "sha256": "e2dffbc1d9b5a3510cfab07d88551231b43e127e3c92ec9abce1562e0a5cfa16"
+    },
+    {
+      "code": "NC-CAT-001",
+      "old_id": "1d5b7742-3a39-4092-a9b0-3065874666b9",
+      "new_id": "ed29ebbc-e0fb-4c18-b4fe-6e8376887790",
+      "name": "[NC-CAT-001] Danh mục hàng hóa điện tử.docx",
+      "scope": "all",
+      "sha256": "83ad1b2b338fd36d675c40bde6577da2b7c6c74041baaf8adc65e1c61fc61bc4"
+    },
+    {
+      "code": "NC-IT-002",
+      "old_id": "2b1d9c33-903d-4d29-b096-1ebb71dbf9a9",
+      "new_id": "d3b5ec15-71e8-4683-b678-5f325048b41f",
+      "name": "[NC-IT-002] Quy trình cấp quyền và quản lý vòng đời tài khoản.docx",
+      "scope": "Admin",
+      "sha256": "8ec09660be3d559def6dca24c1b242320aec17b4e9e239ad42897aa7d9aea9e4"
+    },
+    {
+      "code": "NC-CAT-005",
+      "old_id": "3980d845-448e-440a-bd0a-eec905bfec65",
+      "new_id": "81527ab5-57de-498a-b0b4-fcb64696bdcf",
+      "name": "[NC-CAT-005] Danh mục hàng hóa thiết bị mạng.docx",
+      "scope": "all",
+      "sha256": "e1f0d7fc5d23d576f60772990bf91aed4fa07d3465c2f76c8b85fd20957cfbfa"
+    },
+    {
+      "code": "NC-CAT-002",
+      "old_id": "4a456e9f-c753-433f-85b9-1b53cb97035d",
+      "new_id": "6bfabba5-ed70-458c-b076-f389aba5e8f9",
+      "name": "[NC-CAT-002] Danh mục hàng hóa gia dụng.docx",
+      "scope": "all",
+      "sha256": "84a1ebdb58f5e0bb72ae0a11627a733a7d8e29043befb6941d65dc1c816064e6"
+    },
+    {
+      "code": "NC-WH-001",
+      "old_id": "4b05171d-b725-485c-b2c7-b41e6e1e51ed",
+      "new_id": "d2bb7355-4ec8-4eb8-ab17-57f939fecc58",
+      "name": "[NC-WH-001] Quy trình nhập kho và kiểm đếm hàng hóa.docx",
+      "scope": "all",
+      "sha256": "d7ebd2a56743e10678d0e554ee0d137491c8e0c2e687349d7136151365d36b93"
+    },
+    {
+      "code": "NC-IT-003",
+      "old_id": "4cad5933-c7ad-4e5c-89ce-f4ad0f2aff60",
+      "new_id": "cf30d9e6-d864-4354-b37c-440d6a5a6274",
+      "name": "[NC-IT-003] Quy trình sao lưu và khôi phục dữ liệu.docx",
+      "scope": "Admin",
+      "sha256": "ddd5245bc30d6df0eef1e48eee63028c12834fb633024a19012b8d3b824840e8"
+    },
+    {
+      "code": "NC-CAT-004",
+      "old_id": "5de9f9c6-e238-4f68-9b70-862e35bbb922",
+      "new_id": "75bf98cb-613f-4637-b467-1e57309f6f69",
+      "name": "[NC-CAT-004] Danh mục hàng hóa thiết bị văn phòng.docx",
+      "scope": "all",
+      "sha256": "99c05dc1d48db012dbae782e278ee7152420ff80cc9c3bc74361572b33446ae4"
+    },
+    {
+      "code": "NC-FIN-001",
+      "old_id": "604051de-f281-4b83-acac-3971332bbc62",
+      "new_id": "4e1c9ac4-1d70-421a-9645-90931608426f",
+      "name": "[NC-FIN-001] Hướng dẫn lập và đọc báo cáo doanh thu.docx",
+      "scope": "Manager",
+      "sha256": "f531860e4ba4660288fff4fed8f1f89a6b44bf4d01287dcba7d3d7db4e221fac"
+    },
+    {
+      "code": "NC-IT-001",
+      "old_id": "83de89fc-53d6-40b3-ad21-aa79dc7aebd0",
+      "new_id": "d4b84753-ab6b-4125-bd15-d92fa3473d27",
+      "name": "[NC-IT-001] Quy định sử dụng tài khoản và bảo vệ dữ liệu.docx",
+      "scope": "all",
+      "sha256": "b17c96ccb08f0aed27b8e65ed03d9855c5ac870c8b17de68015333f0d5e03e36"
+    },
+    {
+      "code": "NC-CAT-007",
+      "old_id": "974601a0-f1df-42b7-9c94-e543692e9fbd",
+      "new_id": "c6b1cec7-01a4-4708-a007-204cf5d6cb17",
+      "name": "[NC-CAT-007] Danh mục hàng hóa thiết bị hội nghị.docx",
+      "scope": "all",
+      "sha256": "afe6c75688fb5676376c10d7052bffd27f0447e2123c7fbf5791d717d1676734"
+    },
+    {
+      "code": "NC-HR-001",
+      "old_id": "997e1cfa-c63d-43c9-8031-efc093d86d33",
+      "new_id": "fc51e67e-5303-465f-9f3d-719143223b95",
+      "name": "[NC-HR-001] Quy trình tiếp nhận nhân viên mới.docx",
+      "scope": "all",
+      "sha256": "1e9fa91e911b95eeeac378219ad705206e9439f92e49465412107659d138741b"
+    },
+    {
+      "code": "NC-CAT-008",
+      "old_id": "9ab401b5-cb36-46eb-a5a2-3595aeb6fbd1",
+      "new_id": "2bff0ee1-e519-41e7-affe-c91c0a934401",
+      "name": "[NC-CAT-008] Danh mục hàng hóa thiết bị lưu trữ.docx",
+      "scope": "all",
+      "sha256": "55b788f065c0e32f44ed47dad5b1aae781645d007be998ed882f166cda740881"
+    },
+    {
+      "code": "NC-WH-003",
+      "old_id": "b417dc59-1c15-441f-b018-ba719c214ffa",
+      "new_id": "4d62b536-a210-47ad-986c-304781cbe665",
+      "name": "[NC-WH-003] Quy trình kiểm kê và xử lý chênh lệch tồn kho.docx",
+      "scope": "all",
+      "sha256": "a1ff5b6f11116d6ea655074a7a0c5c4a4695c771259aa5bf5d0339ac1eecbc94"
+    },
+    {
+      "code": "NC-DQ-001",
+      "old_id": "c60cb712-1379-410d-8c72-d044651cdc9d",
+      "new_id": "5e62edcd-c3bb-43b0-b071-e62182029f21",
+      "name": "[NC-DQ-001] Quy định quản lý chất lượng dữ liệu nghiệp vụ.docx",
+      "scope": "all",
+      "sha256": "1a5228aafe26da4860afb5e4c66d33222924313db1d340f26bf4fdb53743bd7e"
+    },
+    {
+      "code": "NC-SAL-002",
+      "old_id": "d690d16e-e243-4281-8fef-aebf2e6b2441",
+      "new_id": "66f41b46-673f-4c14-b724-f0ea4bc1897c",
+      "name": "[NC-SAL-002] Quy trình báo giá và quản lý danh mục.docx",
+      "scope": "Manager",
+      "sha256": "bfe25b9ca2d734e4f8cbead21b58f575746d06db5d5eadf02cd5bffdb8499f2f"
+    },
+    {
+      "code": "NC-AI-001",
+      "old_id": "d97ac580-7b9e-41dc-bbd0-a89ee4b388f5",
+      "new_id": "3469b39a-1a8b-4720-9552-d5ca867dc78d",
+      "name": "[NC-AI-001] Hướng dẫn sử dụng trợ lý nghiệp vụ có kiểm soát.docx",
+      "scope": "all",
+      "sha256": "0fda07723be6c51e9ac901964bf661adf07972c8d38578c868dc2c99391de9cb"
+    },
+    {
+      "code": "NC-CAT-006",
+      "old_id": "dbeb7f64-fa5a-449c-a337-71f74626af2c",
+      "new_id": "911b1fe3-4c04-4e87-bdfd-6517f6d271ad",
+      "name": "[NC-CAT-006] Danh mục hàng hóa văn phòng phẩm.docx",
+      "scope": "all",
+      "sha256": "9df2826558e230924acc5cf40aa913493d74349cbc27953f92ad1f655a216c92"
+    },
+    {
+      "code": "NC-CAT-003",
+      "old_id": "ed12fac3-61cf-4756-9b8e-6661c934f5ba",
+      "new_id": "15972e0a-4246-4a89-b3a1-1b54d315179d",
+      "name": "[NC-CAT-003] Danh mục hàng hóa nội thất.docx",
+      "scope": "all",
+      "sha256": "c6777c5eb22f0c676d3239319a7d58518d252ae17216e58d234fb80227105c0c"
+    },
+    {
+      "code": "NC-SAL-001",
+      "old_id": "fbfc49b3-45ce-43ff-a3ea-6eea2214ea7b",
+      "new_id": "274bf7a8-3c00-48e1-a081-f1d8d705b5f9",
+      "name": "[NC-SAL-001] Quy trình tiếp nhận và ghi nhận bán hàng.docx",
+      "scope": "all",
+      "sha256": "f8976a923b24f3f10ea482822ac135451d76316af1b0ca11a92136db94fc449c"
+    }
+  ],
+  "archived_ids": [
+    "0279f7fa-26e4-49f9-8036-a13a522851a0",
+    "055ba2cb-eea3-4159-ab90-552cc60d455b",
+    "0e6a97ca-8781-4e66-9ffb-1ce7a09908c7",
+    "0eb31a47-8f4f-4653-a697-b203acf65590",
+    "104d1b61-0627-4af4-9b48-79d997a02e90",
+    "16dd9a61-1a02-4697-8c14-3898fc9e89cc",
+    "16e0ecd3-fef0-4e24-a3f5-29186a6b2df4",
+    "1d5b7742-3a39-4092-a9b0-3065874666b9",
+    "2b1d9c33-903d-4d29-b096-1ebb71dbf9a9",
+    "3980d845-448e-440a-bd0a-eec905bfec65",
+    "4a456e9f-c753-433f-85b9-1b53cb97035d",
+    "4b05171d-b725-485c-b2c7-b41e6e1e51ed",
+    "4cad5933-c7ad-4e5c-89ce-f4ad0f2aff60",
+    "5de9f9c6-e238-4f68-9b70-862e35bbb922",
+    "604051de-f281-4b83-acac-3971332bbc62",
+    "83de89fc-53d6-40b3-ad21-aa79dc7aebd0",
+    "974601a0-f1df-42b7-9c94-e543692e9fbd",
+    "997e1cfa-c63d-43c9-8031-efc093d86d33",
+    "9ab401b5-cb36-46eb-a5a2-3595aeb6fbd1",
+    "b417dc59-1c15-441f-b018-ba719c214ffa",
+    "c60cb712-1379-410d-8c72-d044651cdc9d",
+    "d690d16e-e243-4281-8fef-aebf2e6b2441",
+    "d97ac580-7b9e-41dc-bbd0-a89ee4b388f5",
+    "dbeb7f64-fa5a-449c-a337-71f74626af2c",
+    "ed12fac3-61cf-4756-9b8e-6661c934f5ba",
+    "fbfc49b3-45ce-43ff-a3ea-6eea2214ea7b",
+    "d95b15ec-a672-474c-aab7-ce1aa250badc",
+    "c687d713-5622-4d0e-8fa4-ccc6b51094e9",
+    "40d901a6-21c2-47a9-901c-cf98728f5242"
+  ],
+  "published_count": 26,
+  "archived_count": 29,
+  "old_chunks_preserved": true,
+  "external_ai_calls": 0
+}

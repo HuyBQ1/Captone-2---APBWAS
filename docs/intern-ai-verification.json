@@ -1,0 +1,14 @@
+{
+  "provider": "Intern AI",
+  "model": "deepseek-v4-flash-vision",
+  "demo_mode": false,
+  "sample_data": true,
+  "embedding_provider": "lexical",
+  "workflow_id": "e07081e6-6e1b-41f6-8093-45df1ff5f042",
+  "status": "completed",
+  "tools": [
+    "get_inventory_status"
+  ],
+  "tokens": 1322,
+  "elapsed_seconds": 5.08
+}

@@ -1,4 +1,5 @@
 import time
+import threading
 from datetime import timedelta
 from sqlalchemy import select, or_
 from .db import Session
@@ -37,6 +38,15 @@ def tick():
             if job.kind=='workflow':
                 wf=db.get(Workflow,job.resource)
                 process(db,wf)
+            elif job.kind=='analysis':
+                wf=db.get(Workflow,job.resource)
+                process(db,wf,analysis_only=True)
+            elif job.kind=='mail':
+                from .mail_campaigns import process_mail
+                process_mail(db,job)
+            elif job.kind=='account_email':
+                from .public_accounts import process_email
+                process_email(db,job)
             else:
                 doc=db.get(Document,job.resource)
                 if doc:
@@ -47,6 +57,20 @@ def tick():
             db.rollback()
             job=db.get(Job,job.id)
             job.status='failed'
+            if job.kind=='mail':
+                from .models import MailCampaign,MailDelivery
+                campaign=db.get(MailCampaign,job.resource)
+                if campaign:
+                    campaign.status='failed';campaign.error='Worker bị gián đoạn. Kiểm tra trạng thái từng người và Thư đã gửi trước khi tạo đợt mới.'
+                    for delivery in db.scalars(select(MailDelivery).where(MailDelivery.campaign_id==campaign.id)):
+                        if delivery.status=='sending':delivery.status='unknown'
+                        elif delivery.status=='pending':delivery.status='skipped';delivery.error='Đợt gửi bị gián đoạn trước khi gửi thư này.'
+            if job.kind=='account_email':
+                from .models import AccountEmail
+                delivery=db.get(AccountEmail,job.resource)
+                if delivery:
+                    delivery.status='unknown' if delivery.status in ('preparing','sending') else 'failed'
+                    delivery.payload_ciphertext='';delivery.error='Gửi thư bị gián đoạn; có thể yêu cầu liên kết mới.'
             doc=db.get(Document,job.resource) if job.kind=='document' else None
             if doc:
                 doc.status='failed'
@@ -55,7 +79,45 @@ def tick():
         db.commit()
         return True
 
+def sync_loop(stop):
+    from .shop_connection import sync_if_due
+    while not stop.is_set():
+        try:
+            with Session() as db:
+                sync_if_due(db)
+        except Exception as exc:
+            print('Nova synchronization unavailable:',type(exc).__name__,flush=True)
+        stop.wait(10)
+
+
+def heartbeat_loop(stop):
+    while not stop.is_set():
+        try:
+            with Session() as db:
+                row=db.get(SystemSetting,'worker_heartbeat')
+                if row:
+                    row.value={'at':now().isoformat()}
+                    db.commit()
+        except Exception as exc:
+            print('Worker heartbeat unavailable:',type(exc).__name__,flush=True)
+        stop.wait(5)
+
+
+def business_alert_loop(stop):
+    from .business_alerts import evaluate
+    while not stop.is_set():
+        try:
+            with Session() as db:evaluate(db)
+        except Exception as exc:
+            print('Business monitoring unavailable:',type(exc).__name__,flush=True)
+        stop.wait(10)
+
+
 if __name__=='__main__':
+    stop=threading.Event()
+    threading.Thread(target=sync_loop,args=(stop,),name='nova-sync',daemon=True).start()
+    threading.Thread(target=heartbeat_loop,args=(stop,),name='worker-heartbeat',daemon=True).start()
+    threading.Thread(target=business_alert_loop,args=(stop,),name='business-alerts',daemon=True).start()
     while True:
         try:
             if not tick():

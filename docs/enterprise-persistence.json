@@ -1,0 +1,13 @@
+{
+  "passed": true,
+  "stack": "apbwas-review",
+  "external_ai_calls": 0,
+  "verified_after_restart": [
+    "database session",
+    "user preferences",
+    "product and inventory",
+    "document metadata",
+    "original file bytes",
+    "indexed document chunks"
+  ]
+}

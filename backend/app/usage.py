@@ -5,18 +5,18 @@ from fastapi import HTTPException
 from .models import SystemSetting, Workflow, UsageRecord, now
 from .config import settings
 
-DEFAULT_CONFIG = {'token_budget':100000,'request_limit':20,'max_steps':8,'timeout':60,'approval_hours':24,'approver_roles':['Admin','Manager']}
+DEFAULT_CONFIG = {'usage_limits_enabled':True,'token_budget':100000,'request_limit':20,'max_steps':8,'timeout':60,'approval_hours':24,'approver_roles':['Admin','Manager']}
 cache = redis.Redis.from_url(settings.redis_url,decode_responses=True,socket_connect_timeout=1,socket_timeout=1)
 
 def configuration(db):
-    row = db.get(SystemSetting,'limits')
+    row = db.get(SystemSetting,'limits',populate_existing=True)
     return {**DEFAULT_CONFIG,**(row.value if row else {})}
 
 def quota(db,user):
     config = configuration(db)
+    if not config['usage_limits_enabled']:return
     # Serialize reservations per user; persistent fallback when Redis is down.
     if db.bind.dialect.name == 'postgresql':
-        db.execute(select(Workflow.id).where(Workflow.user_id == user.id).with_for_update())
         from sqlalchemy import text
         import hashlib
         db.execute(text('SELECT pg_advisory_xact_lock(:key)'),{'key':int(hashlib.sha256(user.id.encode()).hexdigest()[:8],16)})

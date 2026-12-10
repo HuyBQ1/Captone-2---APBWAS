@@ -51,6 +51,7 @@ def test_approval_revision_exactly_once_and_revalidation(env):
     item=client.get('/api/approvals').json()['items'][0]
     with factory() as db: assert db.get(Inventory,product).quantity==10
     url='/api/approvals/'+item['id']+'/decision'
+    login(client,'Admin')
     assert client.post(url,json={'decision':'revision','revision':1,'quantity':60}).status_code==200
     assert client.post(url,json={'decision':'approved','revision':1}).status_code==409
     assert client.post(url,json={'decision':'approved','revision':2}).status_code==200
@@ -66,6 +67,7 @@ def test_inventory_conflict_requires_new_revision(env):
     item=client.get('/api/approvals').json()['items'][0]
     with factory() as db:
         inv=db.get(Inventory,product); inv.quantity=20;inv.version+=1;db.commit()
+    login(client,'Admin')
     assert client.post('/api/approvals/'+item['id']+'/decision',json={'decision':'approved','revision':1}).status_code==409
     with factory() as db: assert db.get(Inventory,product).quantity==20
 
