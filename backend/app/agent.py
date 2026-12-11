@@ -192,31 +192,35 @@ def fast_read_plan(request,context,registry,agent_config=None):
 
 def inventory_adjustment_request(request):
     normalized=''.join(c for c in unicodedata.normalize('NFD',request.lower()) if not unicodedata.combining(c)).replace('đ','d')
-    if not re.search(r'\b(?:dieu chinh|cap nhat|sua)\b.{0,40}\bton kho\b|\bton kho\b.{0,40}\b(?:dieu chinh|cap nhat|them|tang|giam|bot)\b',normalized):return None
-    delta=re.search(r'\b(?:them|tang|cong)\s+(\d+)\b',normalized)
-    if delta:quantity_delta=int(delta[1])
-    else:
-        delta=re.search(r'\b(?:giam|bot|tru)\s+(\d+)\b',normalized)
-        if not delta:return None
-        quantity_delta=-int(delta[1])
-    marker=re.search(r'(?:gui\s+yeu\s+cau\s+|de\s+xuat\s+|yeu\s+cau\s+)?(?:dieu\s+chinh|cap\s+nhat|sua|tang|them|cong|giam|bot|tru)\s+ton\s+kho',normalized)
-    if not marker:return None
-    # Locate the same marker in the original input so the product name keeps
-    # its original spelling and diacritics.
-    original=re.search(r'(?:gửi\s+yêu\s+cầu\s+|đề\s+xuất\s+|yêu\s+cầu\s+)?(?:điều\s+chỉnh|cập\s+nhật|sửa|tăng|thêm|cộng|giảm|bớt|trừ)\s+tồn\s+kho',request,re.I)
-    if not original:original=marker
-    target=request[:original.start()].strip(' \t,.:;!-')
-    target=re.sub(r'^(?:(?:hãy|vui lòng|cho tôi|cho mình|giúp tôi|giúp mình|tôi muốn|mình muốn)\s+)+','',target,flags=re.I)
-    target=re.sub(r'\s+(?:gửi yêu cầu|đề xuất|yêu cầu)\s*$','',target,flags=re.I).strip()
-    if not target:
-        tail=request[original.end():]
-        amount=re.search(r'\b(?:thêm|tăng|cộng|giảm|bớt|trừ)\s+\d+\b',tail,flags=re.I)
-        target=tail[amount.end():] if amount else tail
-        target=target.strip(' \t,.:;!-')
-        target=re.sub(r'^(?:(?:cho|sản phẩm|mặt hàng|sku)\s+)+','',target,flags=re.I).strip()
-    # Direction words belong to the requested stock change, not the product
-    # name (e.g. "HP Pavilion 14 lên thêm 5 sản phẩm").
-    target=re.sub(r'\s+(?:lên|xuống)\s*$','',target,flags=re.I).strip()
+    # Accept both stock-explicit requests and clear proposal language such as
+    # "MacBook ... gửi đề xuất tăng lên thêm 5 sản phẩm". The latter was
+    # previously sent to the demo fallback, which incorrectly demanded an ID.
+    amount=re.search(r'\b(?:them|tang|cong|giam|bot|tru)(?:\s+(?:len|xuong))?\s+(\d+)\b',normalized)
+    if not amount:return None
+    verb=re.search(r'\b(them|tang|cong|giam|bot|tru)\b',normalized)
+    if not verb:return None
+    proposal=bool(re.search(r'\b(?:de xuat|gui yeu cau|yeu cau)\b',normalized))
+    stock=bool(re.search(r'\b(?:ton kho|ton|hang ton)\b',normalized))
+    if not (stock or proposal):return None
+    quantity_delta=-int(amount[1]) if verb[1] in ('giam','bot','tru') else int(amount[1])
+    action=re.search(
+        r'\b(?:(?:gui\s+)?(?:yeu\s+cau|de\s+xuat)\s+)?'
+        r'(?:dieu\s+chinh|cap\s+nhat|sua|tang|them|cong|giam|bot|tru)'
+        r'(?:\s+(?:len|xuong))?(?:\s+ton\s+kho)?\b',normalized)
+    if not action:return None
+    # NFD accent folding above preserves one code point per Vietnamese letter,
+    # so the action offsets can slice the original phrase with its accents.
+    prefix=request[:action.start()].strip(' \t,.:;!-')
+    suffix=request[action.end():].strip(' \t,.:;!-')
+    clean=lambda value: re.sub(r'\s+',' ',re.sub(
+        r'^(?:(?:hãy|vui lòng|cho tôi|cho mình|giúp tôi|giúp mình|tôi muốn|mình muốn|cho|sản phẩm|mặt hàng|sku)\s+)+'
+        r'|\s+(?:(?:gửi|đề xuất|yêu cầu|tồn kho|lên|xuống|thêm|tăng|cộng|giảm|bớt|trừ))+$',
+        '',re.sub(r'\b(?:thêm|tăng|cộng|giảm|bớt|trừ)(?:\s+(?:lên|xuống))?\s+\d+\b','',value,flags=re.I),flags=re.I)).strip()
+    before,after=clean(prefix),clean(suffix)
+    # Prefer the product named before the requested action; if the action is
+    # at the start, read the product from the remaining text after the amount.
+    target=before if before else after
+    target=re.sub(r'\s+(?:sản phẩm|đơn vị|cái|chiếc)\s*$','',target,flags=re.I).strip(' \t,.:;!-')
     if not target:return None
     return target,quantity_delta
 
@@ -258,11 +262,29 @@ def make_plan(request,context,timeout=None,agent_config=None):
         if template_codes:
             title='Mẫu đơn xin nghỉ việc và nghỉ phép' if len(template_codes)>1 else ('Mẫu đơn xin nghỉ việc' if template_codes[0].endswith('014') else 'Mẫu đơn xin nghỉ phép')
             return Plan(steps=[step('create_word_file',source='knowledge',title=title,query=' '.join(template_codes))]),0
+    # Sending a recently created HR form is an action, not a leave-policy
+    # question. Resolve it before the HR retrieval shortcut below so the
+    # planner cannot answer with policy text and ignore the recipient picker.
+    mail_send_intent=bool(re.search(r'\b(?:gui|send)\b.{0,60}\b(?:mail|email|thu)\b|\b(?:mail|email|thu)\b.{0,60}\b(?:gui|send)\b',normalized))
+    latest_file=context.get('latest_file') or {}
+    mail_document_intent=mail_send_intent and (
+        bool(re.search(r'\b(?:nghi phep|nghi viec|mau don|don xin|tep|file|word|docx|dinh kem|chinh sua xong|da sua xong)\b',normalized))
+        or bool(latest_file)
+    )
+    if mail_document_intent:
+        if not context.get('email_recipients'):
+            return Plan(steps=[],clarification='Bạn chưa chọn người nhận. Gõ @ trong ô chat, chọn nhân viên theo tên/email rồi gửi lại yêu cầu. Mình sẽ đính kèm tài liệu vừa tạo trong hội thoại.'),0
+        if 'prepare_employee_email' not in available_tools:
+            return Plan(steps=[],clarification='Agent hiện chưa được bật công cụ gửi email. Hãy chọn Agent có công cụ gửi email hoặc bật công cụ này trong phần Chỉnh sửa Agent.'),0
+        return Plan(steps=[step('prepare_employee_email')]),0
     if not settings.demo_mode:
         # Clear read requests may skip planning; the selected LLM still writes
         # the final grounded answer. Other requests use the full planner.
         names=agent_config.get('tools',REGISTRY) if agent_config else REGISTRY
         registry={k:v for k,v in REGISTRY.items() if k in names and k!='apply_approved_inventory_adjustment'}
+        revenue_access_terms=r'\b(?:doanh thu|doanh số|doanh so|doanh thu bán hàng|lời lỗ|lợi nhuận|giá vốn|sales|revenue)\b'
+        if 'query_sales' not in registry and 'query_financial_summary' not in registry and re.search(revenue_access_terms,normalized):
+            return Plan(steps=[],clarification='Tài khoản Employee chưa được cấp quyền xem doanh thu. Quản trị viên có thể bật quyền sales.read trong ma trận quyền.'),0
         word_requested=bool(re.search(r'\b(?:word|docx)\b',normalized))
         latest_file=context.get('latest_file') or {}
         edit_request=bool(re.search(r'\b(?:sua|chinh sua|doi|them|bo|xoa|cap nhat|dien|ghi|thay)\b',normalized))
@@ -372,6 +394,11 @@ def make_plan(request,context,timeout=None,agent_config=None):
     if finance and not any(word in text for word in ('chính sách','quy trình','tài liệu','điều chỉnh')):
         # Isolated Demo Mode only: deterministic arithmetic route.
         return Plan(steps=[step('query_financial_summary',month=month)]),0
+    adjustment=inventory_adjustment_request(request)
+    if adjustment:
+        if 'propose_inventory_adjustment' in available_tools:
+            return Plan(steps=[step('propose_inventory_adjustment',query=adjustment[0],quantity_delta=adjustment[1])]),0
+        return Plan(steps=[],clarification='Agent hiện chưa được bật công cụ đề xuất điều chỉnh tồn kho. Hãy bật công cụ này trong phần Chỉnh sửa Agent hoặc chọn Agent có quyền phù hợp.'),0
     if any(word in text for word in ('điều chỉnh','sửa tồn','cập nhật tồn')):
         product = re.search(r'product_id[=: ]+([\w-]+)',text)
         quantity = re.search(r'(?:quantity|số lượng)[=: ]+(\d+)',text)

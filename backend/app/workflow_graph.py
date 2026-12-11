@@ -44,14 +44,14 @@ def execution_graph(db,user,wf,steps):
                 add(prefix+'-'+str(j),label,'completed',detail,i)
             approved=bool(campaign.approved_at)
             review='completed' if approved else 'cancelled' if campaign.status=='cancelled' else 'failed' if campaign.status=='failed' else 'waiting_approval'
-            add(prefix+'-review','Người dùng xác nhận nội dung và người nhận',review,'Chỉ người dùng mới xác nhận gửi trên trang email; AI không tự xác nhận.',i,href,basis='live_email')
+            add(prefix+'-review','Xác nhận người nhận và quyền gửi',review,'Đã xếp hàng theo yêu cầu gửi trong chat hoặc xác nhận trên trang email.' if approved else 'Bản nháp chưa được xác nhận gửi.',i,href,basis='live_email')
             if campaign.status=='draft':send='queued'
             elif campaign.status=='queued':send='queued'
             elif campaign.status=='sending':send='running'
             elif campaign.status=='cancelled':send='cancelled'
             elif campaign.status=='completed':send='completed' if total and counts['sent']==total else 'failed'
             else:send='failed'
-            detail=(f"{counts['sent']}/{total} thư được Gmail chấp nhận; {counts['failed']} lỗi, {counts['unknown']} chưa xác định." if campaign.status not in ('draft','queued') else 'Chỉ bắt đầu sau khi bạn xác nhận. Tạo bản nháp không có nghĩa là đã gửi thư.')
+            detail=(f"{counts['sent']}/{total} thư được Gmail chấp nhận; {counts['failed']} lỗi, {counts['unknown']} chưa xác định." if campaign.status not in ('draft','queued') else 'Email đã vào hàng đợi và worker sẽ gửi; trạng thái hoàn tất sẽ hiển thị sau khi Gmail phản hồi.' if campaign.status=='queued' else 'Email mới là bản nháp; chưa có yêu cầu gửi.')
             add(prefix+'-send','Gửi email qua Gmail và lưu kết quả',send,detail,i,href,basis='live_email')
         elif tool in ('create_word_file','create_excel_file'):
             kind='Word' if tool=='create_word_file' else 'Excel'

@@ -5,7 +5,7 @@ from sqlalchemy import select, or_
 DEFAULT_PERMISSIONS = {
     'Admin': ['business.manage','sales.read','inventory.read','inventory.propose','documents.read','documents.write','approvals.decide','audit.read','users.manage','settings.manage'],
     'Manager': ['sales.read','inventory.read','inventory.propose','documents.read','documents.write','approvals.decide','audit.read'],
-    'Employee': ['inventory.read','inventory.propose','documents.read'],
+    'Employee': ['inventory.read','inventory.propose','documents.read','mail.send'],
 }
 for _role,_permissions in DEFAULT_PERMISSIONS.items():
     _permissions.extend(['agents.run','mail.connect'])

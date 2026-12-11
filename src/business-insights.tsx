@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Link} from 'react-router-dom';
 import {AlertTriangle,Check,Database,ExternalLink,ShieldCheck} from 'lucide-react';
-import {api,post,Row,date,money} from './api';
+import {api,post,Row,date,dateTime,money} from './api';
 import {useUser} from './main';
 import {Modal,Loading,ErrorBox,Empty,useToast} from './ui';
 
@@ -10,7 +10,7 @@ const labels:Record<string,string>={sku:'SKU',name:'Sản phẩm',category:'Danh
 function value(v:any,unit=''){if(v===null)return 'Chưa đủ dữ liệu';if(typeof v!=='number')return String(v);if(unit==='VND')return money(v);const english=document.documentElement.lang==='en',formatted=new Intl.NumberFormat(english?'en-US':'vi-VN',{maximumFractionDigits:2}).format(v),units:Record<string,string>=english?{'đơn vị':'units','đơn':'orders','giờ':'hours','%':'%'}:{};return formatted+(unit?' '+(units[unit]||unit):'')}
 function EvidenceRows({rows}:{rows:Row[]}){
  if(!rows.length)return null;const columns=[...new Set(rows.flatMap(r=>Object.keys(r)))];
- return <div className="table-wrap"><table><thead><tr>{columns.map(c=><th key={c}>{labels[c]||c}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{columns.map(c=><td key={c}>{value(r[c]??'—')}</td>)}</tr>)}</tbody></table></div>
+ return <div className="table-wrap"><table><thead><tr>{columns.map(c=><th key={c}>{labels[c]||c}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{columns.map(c=><td key={c}>{c==='date'&&typeof r[c]==='string'&&!Number.isNaN(Date.parse(r[c]))?dateTime(r[c]):value(r[c]??'—')}</td>)}</tr>)}</tbody></table></div>
 }
 function Facts({evidence}:{evidence:Row}){return <><div className="evidence-metrics">{evidence.metrics?.map((m:Row,i:number)=><div key={m.key||i}><small>{m.label}</small><strong>{value(m.value,m.unit)}</strong>{m.formula&&<p>{m.formula}</p>}</div>)}</div>{evidence.formula&&<p className="evidence-formula">{evidence.formula}</p>}<EvidenceRows rows={evidence.rows||[]}/>{evidence.truncated&&<p className="subtle">Hiển thị tối đa 20 dòng đối chiếu. Tổng số liệu phía trên được tính trên toàn bộ phạm vi truy vấn.</p>}</>}
 

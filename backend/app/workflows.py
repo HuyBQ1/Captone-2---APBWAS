@@ -29,16 +29,26 @@ def emit(db,wf,type,payload):
         recipients=[wf.user_id]
         if type=='waiting_approval':
             owner=db.get(User,wf.user_id)
-            from .usage import configuration
-            from .agent_runtime import can_view_run
-            from .permissions import permissions
-            approver_roles=configuration(db)['approver_roles']
-            if owner and approver_roles:
-                candidates=db.scalars(select(User).where(
-                    User.workspace_id==owner.workspace_id,User.role.in_(approver_roles),
-                    User.active.is_(True),User.registration_pending.is_(False),User.id!=wf.user_id))
-                recipients.extend(candidate.id for candidate in candidates
-                                  if 'approvals.decide' in permissions(db,candidate) and can_view_run(db,candidate,wf))
+            approval=db.scalar(select(Approval).where(Approval.workflow_id==wf.id))
+            if approval and (approval.arguments or {}).get('target_user_ids'):
+                recipients.extend((approval.arguments or {}).get('target_user_ids',[]))
+            elif approval and (approval.arguments or {}).get('target_roles'):
+                from .permissions import permissions
+                roles=(approval.arguments or {}).get('target_roles',[])
+                candidates=db.scalars(select(User).where(User.workspace_id==owner.workspace_id,User.role.in_(roles),
+                    User.active.is_(True),User.registration_pending.is_(False),User.id!=wf.user_id)) if owner else []
+                recipients.extend(candidate.id for candidate in candidates if 'approvals.decide' in permissions(db,candidate))
+            else:
+                from .usage import configuration
+                from .agent_runtime import can_view_run
+                from .permissions import permissions
+                approver_roles=configuration(db)['approver_roles']
+                if owner and approver_roles:
+                    candidates=db.scalars(select(User).where(
+                        User.workspace_id==owner.workspace_id,User.role.in_(approver_roles),
+                        User.active.is_(True),User.registration_pending.is_(False),User.id!=wf.user_id))
+                    recipients.extend(candidate.id for candidate in candidates
+                                      if 'approvals.decide' in permissions(db,candidate) and can_view_run(db,candidate,wf))
         for recipient_id in set(recipients):
             if not db.scalar(select(Notification.id).where(
                 Notification.user_id==recipient_id,Notification.workflow_id==wf.id,Notification.kind==kind)):
@@ -87,17 +97,29 @@ def process(db,wf,analysis_only=False):
             if switches:planner_config['tools']=[name for name in planner_config['tools'] if switches.value.get(name,True)]
             if selected_model and selected_model.startswith('llm:'):planner_config['_llm_connection']=runtime_route(db,user,selected_model)
             context=context_get(db,conv)
+            selected_recipient_ids=(wf.result or {}).get('email_recipient_ids')
+            if selected_recipient_ids:
+                require(db,user,'mail.send')
+                recipients=list(db.scalars(select(User).where(User.id.in_(selected_recipient_ids),User.workspace_id==user.workspace_id,User.active.is_(True))))
+                if {row.id for row in recipients}!=set(selected_recipient_ids):raise HTTPException(409,'Danh sách người nhận đã thay đổi. Hãy chọn lại bằng @.')
+                context={**context,'email_recipients':[{'id':row.id,'name':row.name,'role':row.role,'email':row.delivery_email or row.email} for row in recipients]}
             if conv:
                 from .models import GeneratedFile,Workflow
                 from sqlalchemy.orm import defer
-                latest_file=db.scalar(select(GeneratedFile).options(defer(GeneratedFile.content)).join(Workflow,GeneratedFile.workflow_id==Workflow.id).where(Workflow.conversation_id==conv.id,GeneratedFile.user_id==user.id,GeneratedFile.workspace_id==user.workspace_id).order_by(GeneratedFile.created_at.desc()).limit(1))
+                reply_to=(wf.result or {}).get('reply_to_workflow_id')
+                file_query=select(GeneratedFile).options(defer(GeneratedFile.content)).where(GeneratedFile.user_id==user.id,GeneratedFile.workspace_id==user.workspace_id)
+                if reply_to:
+                    file_query=file_query.where(GeneratedFile.workflow_id==reply_to)
+                else:
+                    file_query=file_query.join(Workflow,GeneratedFile.workflow_id==Workflow.id).where(Workflow.conversation_id==conv.id)
+                latest_file=db.scalar(file_query.order_by(GeneratedFile.created_at.desc()).limit(1))
                 if latest_file:
                     from .office_files import check_access
                     try:check_access(db,user,latest_file)
                     except HTTPException:latest_file=None
                 if latest_file:
                     context={**context,'file_source':latest_file.source.get('type')}
-                    latest={'title':latest_file.title,'kind':latest_file.kind,'month':latest_file.source.get('month')}
+                    latest={'id':latest_file.id,'title':latest_file.title,'kind':latest_file.kind,'month':latest_file.source.get('month')}
                     if latest_file.kind=='docx':
                         from docx import Document as WordDocument
                         from io import BytesIO
@@ -189,7 +211,12 @@ def process(db,wf,analysis_only=False):
             audit(db,user,'tool.completed',wf.id,{'tool':step['tool'],'arguments':step['arguments'],'output':output})
             emit(db,wf,'tool.completed',{'position':position,'tool':step['tool'],'duration_ms':ms,'output':output})
             if step['tool']=='propose_inventory_adjustment':
-                approval=Approval(workflow_id=wf.id,user_id=user.id,arguments=output,expires_at=now()+timedelta(hours=config['approval_hours']))
+                approval_context=wf.result or {}
+                approver_ids=approval_context.get('approval_user_ids',[])
+                approver_roles=approval_context.get('approval_roles',[])
+                approval_args={**output,**({'target_user_ids':approver_ids} if approver_ids else {}),
+                               **({'target_roles':approver_roles} if approver_roles else {})}
+                approval=Approval(workflow_id=wf.id,user_id=user.id,arguments=approval_args,expires_at=now()+timedelta(hours=config['approval_hours']))
                 db.add(approval)
                 db.flush()
                 wf.status='waiting_approval'
@@ -214,6 +241,18 @@ def process(db,wf,analysis_only=False):
             db.commit()
             return
         remaining=(utc(wf.deadline)-now()).total_seconds()
+        template_codes=set()
+        for planned in wf.plan:
+            if planned.get('tool')!='create_word_file' or planned.get('arguments',{}).get('source')!='knowledge':continue
+            query=planned.get('arguments',{}).get('query','')
+            template_codes.update(code for code in ('APBWAS-KB-014','APBWAS-KB-015') if code in query)
+        if template_codes and wf.result.get('files'):
+            if template_codes=={'APBWAS-KB-014','APBWAS-KB-015'}:template_title='mẫu đơn xin nghỉ việc và nghỉ phép'
+            elif 'APBWAS-KB-014' in template_codes:template_title='mẫu đơn xin nghỉ việc'
+            else:template_title='mẫu đơn xin nghỉ phép'
+            wf.result={**wf.result,'summary':f'Đã tạo {template_title} dạng Word. Bạn có thể xem trước hoặc tải file bên dưới.',
+                       'business_analysis':{'status':'skipped','reason':'Yêu cầu đã được xử lý bằng cách tạo đúng mẫu Word.'}}
+            db.commit()
         if remaining>2 and not wf.result.get('business_analysis'):
             answer_config=dict(agent_config or {})
             if selected_model:answer_config['model']=selected_model

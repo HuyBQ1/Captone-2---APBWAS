@@ -34,6 +34,10 @@ class RequestWorkflow(StrictModel):
     request: str = Field(min_length=3,max_length=4000)
     conversation_id: str | None = None
     model: str | None = Field(default=None,max_length=256)
+    recipient_ids: list[str] | None = Field(default=None,max_length=100)
+    approver_roles: list[Literal['Admin','Manager']] | None = Field(default=None,max_length=2)
+    approver_ids: list[str] | None = Field(default=None,max_length=100)
+    reply_to_workflow_id: str | None = Field(default=None,max_length=36)
     idempotency_key: str = Field(min_length=10,max_length=100)
 
 class FileFormula(StrictModel):

@@ -17,6 +17,9 @@ export function translateString(value: string, language: Language) {
   const direct = dictionary[text];
   if (direct) return direct;
   const dynamic: [RegExp, (match: RegExpMatchArray) => string][] = [
+    [/^(\d+) cảnh báo$/u, match => `${match[1]} alerts`],
+    [/^· Đồng bộ cuối: (.+)$/u, match => `· Last sync: ${match[1]}`],
+    [/^Trang (\d+)\/(\d+)$/u, match => `Page ${match[1]}/${match[2]}`],
     [/^(\d[\d,.]*) đang hoạt động$/u, match => `${match[1]} active`],
     [/^(\d+(?:\.\d+)?)% tổng số workflow$/u, match => `${match[1]}% of all workflows`],
     [/^Chào (.+), một ngày hiệu quả!$/u, match => `Hello ${match[1]}, have a productive day!`],

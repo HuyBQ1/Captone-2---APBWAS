@@ -1,5 +1,5 @@
 """Reviewed employee mail drafts and durable individual deliveries."""
-import base64,re
+import base64,re,unicodedata
 from collections import Counter
 from datetime import timedelta
 from email.message import EmailMessage
@@ -25,6 +25,11 @@ def address(value):
     if domain in ('example.com','example.org','example.net') or domain.endswith(('.example','.demo','.test','.invalid','.localhost')):return None
     return value
 
+def explicit_send_requested(request):
+    folded=''.join(c for c in unicodedata.normalize('NFD',(request or '').lower()) if not unicodedata.combining(c)).replace('đ','d')
+    if re.search(r'\b(?:soan|draft|tao ban nhap|de toi gui|de minh gui|de ban gui)\b',folded):return False
+    return bool(re.search(r'^\s*(?:gui|send)\b|\b(?:gui|send)\s+(?:mail|email|thu|bao cao|tep|file|don|cai nay|this|it)\b',folded))
+
 def contact(u):
     email=address(u.delivery_email or u.email)
     return {'id':u.id,'name':u.name,'role':u.role,'department':u.department,'login_email':u.email,
@@ -32,9 +37,14 @@ def contact(u):
 
 @router.get('/employees')
 def employees(user=Depends(current_user),db=Depends(get_db)):
-    require(db,user,'mail.send')
+    # The workspace directory is available to every signed-in role so the
+    # @ recipient picker is consistent in AI Workspace. Sending remains gated
+    # separately by mail.send on draft/send endpoints.
     return {'can_manage': 'users.manage' in permissions(db,user),'current_user_id':user.id,
-            'items':[contact(u) for u in db.scalars(select(m.User).where(m.User.workspace_id==user.workspace_id,m.User.active.is_(True)).order_by(m.User.name))]}
+            'items':[{'id':u.id,'name':u.name,'role':u.role,'department':u.department,
+                      'recipient':address(u.delivery_email or u.email),
+                      'ready':bool(address(u.delivery_email or u.email))}
+                     for u in db.scalars(select(m.User).where(m.User.workspace_id==user.workspace_id,m.User.active.is_(True)).order_by(m.User.name))]}
 
 class ContactInput(StrictModel):
     delivery_email:str=Field(max_length=180)
@@ -187,14 +197,11 @@ class Send(StrictModel):
     confirmed:bool
     revision:int=Field(ge=1)
 
-@router.post('/campaigns/{id}/send')
-def send(id:str,body:Send,user=Depends(current_user),db=Depends(get_db)):
-    require(db,user,'mail.send')
-    if not body.confirmed:raise HTTPException(422,'Cần xem trước và xác nhận gửi thư.')
-    # Serialize quota reservations for one Gmail owner.
-    c=owned(db,user,id,True)
+def queue_campaign(db,user,c,revision,source='manual_confirmation'):
+    """Queue a reviewed campaign, or an explicitly requested chat send."""
+    c=owned(db,user,c.id,True)
     row=gmail.connection(db,user,True)
-    if c.revision!=body.revision:raise HTTPException(409,'Bản nháp đã thay đổi. Hãy xem lại.')
+    if c.revision!=revision:raise HTTPException(409,'Bản nháp đã thay đổi. Hãy xem lại.')
     if c.status!='draft':return view(db,c)
     attachments(db,user,c.attachment_ids)
     deliveries=list(db.scalars(select(m.MailDelivery).where(m.MailDelivery.campaign_id==c.id)))
@@ -207,8 +214,14 @@ def send(id:str,body:Send,user=Depends(current_user),db=Depends(get_db)):
         m.MailCampaign.user_id==user.id,m.MailCampaign.approved_at>=m.now()-timedelta(hours=24),m.MailCampaign.status!='draft'))
     if reserved+len(deliveries)>settings.mail_bulk_daily_limit:raise HTTPException(429,'Đạt giới hạn gửi của ứng dụng trong 24 giờ. Hãy thử lại sau.')
     c.status='queued';c.approved_at=m.now();c.sender_email=row.email
-    db.add(m.Job(kind='mail',resource=c.id));audit(db,user,'mail.send_confirmed',c.id,{'recipients':len(deliveries),'sender':row.email});db.commit()
+    db.add(m.Job(kind='mail',resource=c.id));audit(db,user,'mail.send_requested_in_chat' if source=='explicit_chat_send' else 'mail.send_confirmed',c.id,{'recipients':len(deliveries),'sender':row.email});db.commit()
     return view(db,c)
+
+@router.post('/campaigns/{id}/send')
+def send(id:str,body:Send,user=Depends(current_user),db=Depends(get_db)):
+    require(db,user,'mail.send')
+    if not body.confirmed:raise HTTPException(422,'Cần xem trước và xác nhận gửi thư.')
+    return queue_campaign(db,user,owned(db,user,id),body.revision)
 
 @router.post('/campaigns/{id}/cancel')
 def cancel(id:str,user=Depends(current_user),db=Depends(get_db)):
@@ -275,14 +288,46 @@ def process_mail(db,job):
 
 def draft_from_tool(db,user,workflow,args):
     require(db,user,'mail.send')
-    body=Draft(subject=args.get('subject') or '',body_text=args.get('body_text') or '',recipient_ids=args.get('recipient_ids'),idempotency_key='workflow-mail-'+workflow.id)
+    selected_ids=(workflow.result or {}).get('email_recipient_ids')
+    if not selected_ids:
+        # A typed address may select a known workspace member, never an arbitrary external recipient.
+        found=re.findall(r'[A-Z0-9.!#$%&\'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}',workflow.request,re.I)
+        if found:
+            people=list(db.scalars(select(m.User).where(m.User.workspace_id==user.workspace_id,m.User.active.is_(True))))
+            wanted={value.lower() for value in found}
+            selected_ids=[p.id for p in people if {address(p.email),address(p.delivery_email)}&wanted]
+    if not selected_ids:
+        raise HTTPException(422,'Chưa chọn người nhận. Gõ @ trong ô chat rồi chọn nhân viên theo tên, vai trò và email.')
+    selected_ids=list(dict.fromkeys(selected_ids))
+    people=list(db.scalars(select(m.User).where(m.User.id.in_(selected_ids),m.User.workspace_id==user.workspace_id,m.User.active.is_(True))))
+    if {p.id for p in people}!=set(selected_ids):raise HTTPException(409,'Người nhận không còn hoạt động hoặc đã rời workspace.')
+    attachment_ids=[];latest=None
+    refers_to_file=bool(re.search(r'\b(?:này|file|tệp|tài liệu|đơn|word|docx|xlsx|đính kèm|nghỉ phép|nghỉ việc|mẫu đơn|chỉnh sửa xong|đã sửa xong)\b',workflow.request,re.I))
+    if workflow.conversation_id and refers_to_file:
+        from sqlalchemy.orm import defer
+        latest=db.scalar(select(m.GeneratedFile).options(defer(m.GeneratedFile.content)).join(m.Workflow,m.Workflow.id==m.GeneratedFile.workflow_id).where(
+            m.Workflow.conversation_id==workflow.conversation_id,m.GeneratedFile.user_id==user.id,m.GeneratedFile.workspace_id==user.workspace_id)
+            .order_by(m.GeneratedFile.created_at.desc(),m.GeneratedFile.id.desc()).limit(1))
+        if latest:
+            from .office_files import check_access
+            check_access(db,user,latest);attachment_ids=[latest.id]
+    subject=args.get('subject') or (latest.title if latest else 'Thông tin từ Nova Commerce')
+    body_text=args.get('body_text') or ('Kính gửi anh/chị,\n\nXin gửi tệp '+(latest.title if latest else 'đính kèm')+' trong email này.\n\nTrân trọng.')
+    body=Draft(subject=subject,body_text=body_text,recipient_ids=selected_ids,attachment_ids=attachment_ids,idempotency_key='workflow-mail-'+workflow.id)
     c=create_draft(db,user,body,workflow)
-    return {'campaign_id':c.id,'summary':f'Đã tạo bản nháp email “{c.subject}”. [Xem người nhận và xác nhận gửi](/mail/campaigns/{c.id}). Chưa gửi thư nào. Email mẫu hoặc trùng địa chỉ được bỏ qua.'}
+    explicit_send=explicit_send_requested(workflow.request)
+    if explicit_send:
+        queued=queue_campaign(db,user,c,c.revision,source='explicit_chat_send')
+        return {'campaign_id':c.id,'mail_status':queued['status'],'summary':f'Đã đưa email “{c.subject}” vào hàng đợi gửi cho {len(queued["recipients"])} người nhận'+(f' kèm {len(queued["attachments"])} tệp' if queued['attachments'] else '')+'. Mở email để theo dõi trạng thái gửi.'}
+    return {'campaign_id':c.id,'summary':f'Đã tạo bản nháp email “{c.subject}” với {len(people)} người nhận. Mở email để kiểm tra và gửi khi sẵn sàng.'}
 
 def report_draft(db,user,workflow,args):
     from .office_files import check_access
     from sqlalchemy.orm import defer
     require(db,user,'mail.send')
+    selected_ids=(workflow.result or {}).get('email_recipient_ids')
+    if not selected_ids and not re.search(r'toàn bộ nhân viên|tất cả nhân viên|mọi nhân viên|all employees',workflow.request,re.I):
+        raise HTTPException(422,'Chọn người nhận bằng @ hoặc ghi rõ “toàn bộ nhân viên”.')
     query=select(m.GeneratedFile).options(defer(m.GeneratedFile.content)).join(m.Workflow,m.Workflow.id==m.GeneratedFile.workflow_id).where(m.GeneratedFile.user_id==user.id,m.GeneratedFile.workspace_id==user.workspace_id,m.Workflow.conversation_id==workflow.conversation_id)
     candidates=list(db.scalars(query.order_by(m.GeneratedFile.created_at.desc(),m.GeneratedFile.id.desc()).limit(100))) if workflow.conversation_id else []
     month=args.get('month')
@@ -296,9 +341,12 @@ def report_draft(db,user,workflow,args):
         return {'month':month,'summary':'Chưa có tệp báo cáo phù hợp'+(' tháng '+month if month else '')+' trong hội thoại này. Hãy tạo Word hoặc Excel cho kỳ đó trước, rồi yêu cầu gửi file báo cáo cho toàn bộ nhân viên. Chưa tạo hay gửi email.'}
     label='Báo cáo'+(' tháng '+month if month else '')
     text='Kính gửi toàn thể nhân viên,\n\nXin gửi các tệp báo cáo đính kèm'+(' cho tháng '+month if month else '')+'. Vui lòng xem nội dung và số liệu trong tệp.\n\nTrân trọng.'
-    body=Draft(subject=label,body_text=text,attachment_ids=[f.id for f in chosen.values()],idempotency_key='workflow-mail-'+workflow.id)
+    body=Draft(subject=label,body_text=text,recipient_ids=selected_ids,attachment_ids=[f.id for f in chosen.values()],idempotency_key='workflow-mail-'+workflow.id)
     c=create_draft(db,user,body,workflow)
-    return {'campaign_id':c.id,'month':month,'summary':f'Đã tạo bản nháp email “{c.subject}” với {len(chosen)} tệp Word/Excel đính kèm. [Mở email để xem người nhận, tệp và xác nhận gửi](/mail/campaigns/{c.id}). Chưa gửi thư nào.'}
+    if explicit_send_requested(workflow.request):
+        queued=queue_campaign(db,user,c,c.revision,source='explicit_chat_send')
+        return {'campaign_id':c.id,'month':month,'mail_status':queued['status'],'summary':f'Đã đưa email “{c.subject}” kèm {len(chosen)} tệp vào hàng đợi gửi cho {len(queued["recipients"])} người nhận. Mở email để theo dõi trạng thái.'}
+    return {'campaign_id':c.id,'month':month,'summary':f'Đã tạo bản nháp email “{c.subject}” với {len(chosen)} tệp Word/Excel đính kèm và {len(view(db,c)["recipients"])} người nhận.'}
 
 def open_from_conversation(db,user,workflow):
     require(db,user,'mail.send')
@@ -308,7 +356,7 @@ def open_from_conversation(db,user,workflow):
             m.Workflow.conversation_id==workflow.conversation_id,m.MailCampaign.user_id==user.id,
             m.MailCampaign.workspace_id==user.workspace_id).order_by(m.MailCampaign.created_at.desc(),m.MailCampaign.id.desc()).limit(1))
     if not c:return {'summary':'Chưa có email nào được tạo trong hội thoại này. Hãy yêu cầu soạn email trước, hoặc mở Gmail → Soạn email cho nhân viên để xem lịch sử của bạn.'}
-    return {'campaign_id':c.id,'mail_status':c.status,'summary':f'Email gần nhất trong hội thoại: “{c.subject}”. [Mở email để xem người nhận và nội dung](/mail/campaigns/{c.id}). Bấm nút mở email bên dưới; chỉ khi bạn xác nhận trên trang email thì hệ thống mới xếp hàng gửi. Lệnh chat này không gửi thư.'}
+    return {'campaign_id':c.id,'mail_status':c.status,'summary':f'Email gần nhất trong hội thoại: “{c.subject}”. [Mở email để xem người nhận, nội dung và trạng thái](/mail/campaigns/{c.id}).'}
 
 def revenue_draft(db,user,workflow,args):
     from .db import read_only_db
@@ -316,6 +364,12 @@ def revenue_draft(db,user,workflow,args):
     from zoneinfo import ZoneInfo
     require(db,user,'mail.send');require(db,user,'sales.read')
     if user.workspace_id!='primary':raise HTTPException(403,'Workspace chưa cấu hình nguồn doanh thu.')
+    selected_ids=(workflow.result or {}).get('email_recipient_ids')
+    if not selected_ids:
+        if not re.search(r'toàn bộ nhân viên|tất cả nhân viên|mọi nhân viên|all employees',workflow.request,re.I):
+            raise HTTPException(422,'Chọn người nhận bằng @ hoặc ghi rõ “toàn bộ nhân viên”.')
+        selected_ids=list(db.scalars(select(m.User.id).where(m.User.workspace_id==user.workspace_id,m.User.active.is_(True))))
+        workflow.result={**(workflow.result or {}),'email_recipient_ids':selected_ids}
     with read_only_db(db) as reader:data=revenue(reader,args.get('month'),cutoff=m.now())
     amount=lambda value:f'{value:,}'.replace(',','.')+' ₫'
     stamp=m.now().astimezone(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%d/%m/%Y %H:%M')

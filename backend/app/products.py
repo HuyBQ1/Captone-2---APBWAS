@@ -38,9 +38,34 @@ def matching_products(db,args):
 
 def inventory_query(value):
     value=(value or '').strip().strip('?.!')
-    value=re.sub(r'^(?:(?:kiểm tra|tra cứu|xem|cho (?:tôi|mình) biết|tồn kho|số lượng|của|sản phẩm|sku)\s*)+','',value,flags=re.I)
-    value=re.sub(r'\s+(?:còn|tồn kho|có)?\s*(?:lại )?(?:bao nhiêu|mấy).*$','',value,flags=re.I)
-    return value.strip()
+    # Planner models may return Vietnamese phrases with or without tone marks.
+    # Match command words accent-insensitively, but slice the original string so
+    # product names and SKUs retain their exact spelling for the database query.
+    folded=[]
+    positions=[]
+    import unicodedata
+    for index,char in enumerate(value):
+        for part in unicodedata.normalize('NFD',char.lower()):
+            if unicodedata.combining(part):
+                continue
+            folded.append('d' if part=='đ' else part)
+            positions.append(index)
+    text=''.join(folded)
+    start=0
+    prefix=re.compile(r'(?:(?:kiem tra|tra cuu|xem|cho toi|cho minh)(?: biet)?|ton kho|so luong|ma(?: san pham| sku)?(?=\s|:)\s*:?[ \t]*|cua|san pham|sku)\s*')
+    while True:
+        match=prefix.match(text,start)
+        if not match:
+            break
+        start=match.end()
+    tail=text[start:]
+    suffix=re.search(r'\s+(?:ton kho|so luong|con hang|con lai|con)?\s*(?:bao nhieu|may)(?:\b.*)?$|\s+(?:ton kho|so luong|con hang)$',tail)
+    end=start+suffix.start() if suffix else len(text)
+    if start>=len(positions) or end<=start:
+        return ''
+    original_start=positions[start]
+    original_end=positions[end-1]+1
+    return value[original_start:original_end].strip()
 
 
 def product_result(products):

@@ -75,19 +75,38 @@ def expiry(tokens):
     except (ValueError,TypeError):raise HTTPException(502,'Thời hạn phiên Google không hợp lệ.') from None
     return m.now()+timedelta(seconds=max(1,min(seconds,86400)))
 
-def connection(db,user,locked=False):
+def find_connection(db,user,locked=False):
     query=select(m.GmailConnection).where(m.GmailConnection.user_id==user.id,m.GmailConnection.workspace_id==user.workspace_id)
     if locked:query=query.with_for_update()
     row=db.scalar(query)
-    if not row:raise HTTPException(409,'Bạn chưa kết nối Gmail trong workspace này.')
+    if row and SEND_SCOPE in (row.scopes or []):return row
+    # Employees may send through the configured workspace mailbox after a
+    # manager/admin has connected that exact sender. Personal connections
+    # belonging to other employees are never shared.
+    if user.workspace_id!='primary' or 'mail.send' not in permissions(db,user) or not settings.gmail_sender:return None
+    shared=select(m.GmailConnection).join(m.User,m.User.id==m.GmailConnection.user_id).where(
+        m.GmailConnection.workspace_id==user.workspace_id,
+        func.lower(m.GmailConnection.email)==settings.gmail_sender.lower(),
+        m.User.active.is_(True),m.User.registration_pending.is_(False)
+    ).order_by(m.GmailConnection.connected_at.desc())
+    if locked:shared=shared.with_for_update()
+    for row in db.scalars(shared):
+        owner=db.get(m.User,row.user_id,populate_existing=True)
+        if owner and 'mail.send' in permissions(db,owner) and SEND_SCOPE in (row.scopes or []):return row
+    return None
+
+def connection(db,user,locked=False):
+    row=find_connection(db,user,locked)
+    if not row:raise HTTPException(409,'Chưa có Gmail cá nhân hoặc địa chỉ Gmail gửi chung được kết nối trong workspace này.')
     return row
 
 @router.get('/status')
 def status(user=Depends(current_user),db=Depends(get_db)):
     require_connection(db,user)
-    row=db.get(m.GmailConnection,user.id)
-    connected=bool(row and row.workspace_id==user.workspace_id)
-    return {**setup(user),'connected':connected,'email':row.email if connected else None,
+    row=find_connection(db,user)
+    connected=bool(row)
+    return {**setup(user),'sender':row.email if row else setup(user)['sender'],'connected':connected,'email':row.email if connected else None,
+            'connection_scope':'workspace' if row and row.user_id!=user.id else 'account' if row else None,
             'connected_at':row.connected_at.isoformat() if connected else None,
             'can_send_campaigns':'mail.send' in permissions(db,user),
             'self_test_limit_per_hour':1 if user.role=='Employee' else 5}

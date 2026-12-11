@@ -221,7 +221,18 @@ def conversation(id:str,user=Depends(current_user),db=Depends(get_db)):
     # Assistant messages can contain the same protected data as tool outputs.
     # Message rows do not map to individual workflows, so fail closed for this conversation.
     for wf in histories:get_owned(db,m.Workflow,wf.id,user)
-    return {**data(item),'messages':[data(row) for row in db.scalars(select(m.Message).where(m.Message.conversation_id==id).order_by(m.Message.created_at))],
+    message_rows=list(db.scalars(select(m.Message).where(m.Message.conversation_id==id).order_by(m.Message.created_at)))
+    unmatched=list(histories)
+    messages=[]
+    for row in message_rows:
+        source=None
+        if row.role=='assistant':
+            matches=[wf for wf in unmatched if (wf.result or {}).get('summary')==row.content]
+            if matches:
+                source=min(matches,key=lambda wf:abs((wf.created_at-row.created_at).total_seconds()))
+                unmatched.remove(source)
+        messages.append({**data(row),'source_workflow_id':source.id if source else None})
+    return {**data(item),'messages':messages,
             'workflows':[{**workflow_metadata(wf),'mail_campaign_id':wf.result.get('campaign_id') if wf.result else None} for wf in histories]}
 
 @app.delete('/api/conversations/{id}')
@@ -235,20 +246,92 @@ def create_workflow(body:s.RequestWorkflow,user=Depends(current_user),db=Depends
     existing=db.scalar(select(m.Workflow).where(m.Workflow.idempotency_key==body.idempotency_key))
     if existing:
         if existing.user_id!=user.id: raise HTTPException(409,'Idempotency key bị trùng.')
-        if existing.request!=body.request or existing.model_ref!=body.model: raise HTTPException(409,'Idempotency key không khớp nội dung hoặc model.')
+        stored_recipients=(existing.result or {}).get('email_recipient_ids')
+        if existing.request!=body.request or existing.model_ref!=body.model or (set(stored_recipients or [])!=set(body.recipient_ids or []) or bool(stored_recipients)!=bool(body.recipient_ids)) or set((existing.result or {}).get('approval_roles') or [])!=set(body.approver_roles or []) or set((existing.result or {}).get('approval_user_ids') or [])!=set(body.approver_ids or []) or (existing.result or {}).get('reply_to_workflow_id')!=body.reply_to_workflow_id: raise HTTPException(409,'Idempotency key không khớp nội dung, người nhận hoặc phản hồi được trích.')
         get_owned(db,m.Workflow,existing.id,user)
         return data(existing)
     if body.model:
         from .llm_models import authorize_model
         require(db,user,'agents.run');authorize_model(db,user,body.model)
     quota(db,user)
+    recipient_ids=None
+    if body.recipient_ids is not None:
+        from .permissions import require as require_permission
+        require_permission(db,user,'mail.send')
+        people=list(db.scalars(select(m.User).where(m.User.id.in_(set(body.recipient_ids)),m.User.workspace_id==user.workspace_id,m.User.active.is_(True)))) if body.recipient_ids else []
+        if not people or {p.id for p in people}!=set(body.recipient_ids):raise HTTPException(422,'Danh sách người nhận không hợp lệ hoặc đã thay đổi.')
+        recipient_ids=[p.id for p in people]
+    approval_roles=list(dict.fromkeys(body.approver_roles or []))
+    approval_ids=list(dict.fromkeys(body.approver_ids or []))
+    selected_people=[]
+    if approval_roles or approval_ids:
+        require(db,user,'agents.run')
+        configured=set(configuration(db)['approver_roles'])
+        if not set(approval_roles).issubset(configured):raise HTTPException(422,'Vai trò được chọn không thuộc quy tắc phê duyệt hiện tại.')
+        if approval_ids:
+            selected_people=list(db.scalars(select(m.User).where(m.User.id.in_(approval_ids),m.User.workspace_id==user.workspace_id,m.User.active.is_(True),m.User.registration_pending.is_(False))))
+            if {person.id for person in selected_people}!=set(approval_ids) or any(person.id==user.id or person.role not in configured or 'approvals.decide' not in permissions(db,person) for person in selected_people):
+                raise HTTPException(422,'Người được chọn không còn hoạt động hoặc không có quyền phê duyệt trong workspace.')
     conv=db.scalar(select(m.Conversation).where(m.Conversation.id==body.conversation_id).with_for_update()) if body.conversation_id else None
     if body.conversation_id and (not conv or conv.user_id!=user.id): raise HTTPException(403,'Hội thoại không hợp lệ.')
+    if body.reply_to_workflow_id:
+        source=db.scalar(select(m.Workflow).where(m.Workflow.id==body.reply_to_workflow_id,m.Workflow.user_id==user.id,m.Workflow.conversation_id==body.conversation_id))
+        if not conv or not source or source.status!='completed':raise HTTPException(404,'Phản hồi được chọn không còn trong hội thoại này.')
     if not conv:
         conv=m.Conversation(user_id=user.id,title=body.request[:90]); db.add(conv); db.flush()
-    wf=m.Workflow(user_id=user.id,conversation_id=conv.id,request=body.request,idempotency_key=body.idempotency_key,model_ref=body.model)
+    workflow_context={}
+    if recipient_ids is not None:workflow_context['email_recipient_ids']=recipient_ids
+    if body.reply_to_workflow_id:workflow_context['reply_to_workflow_id']=body.reply_to_workflow_id
+    if approval_roles:workflow_context['approval_roles']=approval_roles
+    if approval_ids:workflow_context['approval_user_ids']=approval_ids
+    wf=m.Workflow(user_id=user.id,conversation_id=conv.id,request=body.request,idempotency_key=body.idempotency_key,model_ref=body.model,
+                  result=workflow_context)
     db.add(wf); db.flush()
-    db.add(m.Message(conversation_id=conv.id,role='user',content=body.request))
+    mentions=['@'+role for role in approval_roles]+['@'+person.name for person in selected_people]
+    user_message=body.request+(' '+' '.join(mentions) if mentions else '')
+    db.add(m.Message(conversation_id=conv.id,role='user',content=user_message))
+    if (approval_roles or approval_ids) and body.reply_to_workflow_id:
+        from sqlalchemy.orm import defer
+        from .office_files import check_access,metadata as file_metadata,personalize_leave_application
+        file_query=select(m.GeneratedFile).options(defer(m.GeneratedFile.content)).join(m.Workflow,m.Workflow.id==m.GeneratedFile.workflow_id).where(
+            m.GeneratedFile.user_id==user.id,m.GeneratedFile.workspace_id==user.workspace_id,m.Workflow.conversation_id==conv.id)
+        if body.reply_to_workflow_id:file_query=file_query.where(m.GeneratedFile.workflow_id==body.reply_to_workflow_id)
+        attachment=db.scalar(file_query.order_by(m.GeneratedFile.created_at.desc(),m.GeneratedFile.id.desc()).limit(1))
+        if not attachment:raise HTTPException(422,'Chưa có tệp trong hội thoại để gửi phê duyệt. Hãy tạo mẫu Word trước rồi chọn @ người duyệt hoặc vai trò phê duyệt.')
+        check_access(db,user,attachment)
+        attachment=personalize_leave_application(db,user,wf,attachment)
+        approvers=list(selected_people)
+        if approval_roles:
+            approvers.extend(db.scalars(select(m.User).where(m.User.workspace_id==user.workspace_id,m.User.id!=user.id,m.User.active.is_(True),m.User.registration_pending.is_(False),m.User.role.in_(approval_roles))))
+        approvers=[person for person in approvers if 'approvals.decide' in permissions(db,person)]
+        if not approvers:raise HTTPException(422,'Không có người đang hoạt động với quyền phê duyệt trong vai trò đã chọn.')
+        approver_ids=sorted({person.id for person in approvers})
+        target_labels=[]
+        if approval_roles:target_labels.append('vai trò '+', '.join(approval_roles))
+        if selected_people:target_labels.append('người nhận '+', '.join(f'{person.name} ({person.email})' for person in selected_people))
+        target_text=' và '.join(target_labels)
+        summary=f"Đã gửi tệp {attachment.title} đến hàng đợi Phê duyệt cho {target_text}. Người được chọn sẽ thấy yêu cầu tại mục Phê duyệt."
+        approval=m.Approval(workflow_id=wf.id,user_id=user.id,tool='approve_document',
+            arguments={'type':'document','file_id':attachment.id,'title':attachment.title,'filename':attachment.filename,
+                       'kind':attachment.kind,'target_roles':approval_roles,'target_user_ids':approver_ids,
+                       'selected_people':[{'id':person.id,'name':person.name,'email':person.email,'role':person.role} for person in selected_people]},
+            reason='Yêu cầu duyệt tài liệu: '+attachment.title,expires_at=m.now()+timedelta(hours=configuration(db)['approval_hours']))
+        db.add(approval);db.flush()
+        for recipient_id in approver_ids:
+            if not db.scalar(select(m.Notification.id).where(m.Notification.user_id==recipient_id,
+                    m.Notification.workflow_id==wf.id,m.Notification.kind=='approval_requested')):
+                db.add(m.Notification(user_id=recipient_id,workflow_id=wf.id,kind='approval_requested',
+                                      title='Yêu cầu phê duyệt mới: '+attachment.title[:115]))
+        wf.plan=[{'tool':'submit_document_approval','label':'Gửi tài liệu đến Phê duyệt','arguments':{'file_id':attachment.id,'target_roles':approval_roles,'target_user_ids':approver_ids}}]
+        wf.status='waiting_approval';wf.checkpoint=1
+        wf.result={**workflow_context,'summary':summary,'approval_id':approval.id,'approval_roles':approval_roles,'approval_user_ids':approval_ids,'files':[file_metadata(attachment)]}
+        db.add(m.WorkflowStep(workflow_id=wf.id,position=0,tool='submit_document_approval',status='completed',output={'summary':summary,'approval_id':approval.id}))
+        db.add(m.ToolExecution(workflow_id=wf.id,position=0,tool='submit_document_approval',arguments={'file_id':attachment.id,'target_roles':approval_roles},output={'summary':summary,'approval_id':approval.id},duration_ms=0))
+        db.add(m.Message(conversation_id=conv.id,role='assistant',content=summary))
+        emit(db,wf,'waiting_approval',{'approval_id':approval.id,'message':summary})
+        audit(db,user,'approval.requested',approval.id,approval.arguments,wf.id)
+        db.commit()
+        return data(wf)
     db.add(m.Job(resource=wf.id,kind='workflow'))
     emit(db,wf,'queued',{'message':'Yêu cầu đã vào hàng đợi worker.'})
     audit(db,user,'workflow.requested',wf.id,{'request':body.request})
@@ -368,23 +451,88 @@ def retry_analysis(id:str,user=Depends(current_user),db=Depends(get_db)):
 
 @app.get('/api/approvals')
 def approvals(user=Depends(current_user),db=Depends(get_db),status:str='',page_number:int=1):
-    require(db,user,'inventory.read')
-    query=select(m.Approval)
-    visible_runs=select(m.Workflow.id).where(workflow_scope(user))
-    query=query.where(m.Approval.workflow_id.in_(visible_runs))
-    if user.role=='Employee': query=query.where(m.Approval.user_id==user.id)
-    if status: query=query.where(m.Approval.status==status)
-    return page(db,query.order_by(m.Approval.created_at.desc()),page_number)
+    if not {'inventory.read','approvals.decide'}.intersection(permissions(db,user)):
+        raise HTTPException(403,'Bạn không có quyền xem yêu cầu phê duyệt.')
+    query=select(m.Approval).join(m.Workflow,m.Workflow.id==m.Approval.workflow_id).join(m.User,m.User.id==m.Workflow.user_id).where(m.User.workspace_id==user.workspace_id)
+    if status:query=query.where(m.Approval.status==status)
+    from .agent_runtime import can_view_run
+    rows=[]
+    for item in db.scalars(query.order_by(m.Approval.created_at.desc())):
+        wf=db.get(m.Workflow,item.workflow_id)
+        arguments=item.arguments or {}
+        targeted=(user.id in arguments.get('target_user_ids',[]) or
+                  (user.role in arguments.get('target_roles',[]) and 'approvals.decide' in permissions(db,user)))
+        if targeted or (wf and can_view_run(db,user,wf)):rows.append(item)
+    page_number=max(1,page_number);size=10;start=(page_number-1)*size
+    return {'items':[data(row) for row in rows[start:start+size]],'total':len(rows),'page':page_number,'size':size}
+
+@app.get('/api/approval-roles')
+def approval_roles(user=Depends(current_user),db=Depends(get_db)):
+    require(db,user,'agents.run')
+    configured=configuration(db)['approver_roles']
+    people=list(db.scalars(select(m.User).where(m.User.workspace_id==user.workspace_id,m.User.id!=user.id,m.User.active.is_(True),m.User.registration_pending.is_(False),m.User.role.in_(configured))))
+    people=[person for person in people if 'approvals.decide' in permissions(db,person)]
+    available=sorted({person.role for person in people})
+    return {'roles':[{'role':role} for role in available],
+            'users':[{'id':person.id,'name':person.name,'email':person.email,'role':person.role} for person in sorted(people,key=lambda p:(p.name.casefold(),p.email.casefold()))]}
+
+def get_approval_access(db,user,id):
+    item=db.get(m.Approval,id)
+    if not item:raise HTTPException(404,'Không tìm thấy phê duyệt.')
+    wf=db.get(m.Workflow,item.workflow_id);owner=db.get(m.User,wf.user_id) if wf else None
+    if not wf or not owner or owner.workspace_id!=user.workspace_id:raise HTTPException(404,'Không tìm thấy phê duyệt trong workspace của bạn.')
+    arguments=item.arguments or {}
+    if (user.id in arguments.get('target_user_ids',[]) or
+            (user.role in arguments.get('target_roles',[]) and 'approvals.decide' in permissions(db,user))):return item
+    from .agent_runtime import can_view_run
+    if not can_view_run(db,user,wf):raise HTTPException(404,'Không tìm thấy phê duyệt trong workspace của bạn.')
+    return item
 
 @app.get('/api/approvals/{id}')
 def approval(id:str,user=Depends(current_user),db=Depends(get_db)):
-    require(db,user,'inventory.read')
-    item=get_owned(db,m.Approval,id,user)
-    return {**data(item),'decisions':[data(row) for row in db.scalars(select(m.ApprovalDecision).where(m.ApprovalDecision.approval_id==id).order_by(m.ApprovalDecision.created_at))]}
+    if not {'inventory.read','approvals.decide'}.intersection(permissions(db,user)):
+        raise HTTPException(403,'Bạn không có quyền xem yêu cầu phê duyệt.')
+    item=get_approval_access(db,user,id)
+    result={**data(item),'decisions':[data(row) for row in db.scalars(select(m.ApprovalDecision).where(m.ApprovalDecision.approval_id==id).order_by(m.ApprovalDecision.created_at))]}
+    if item.tool=='approve_document':
+        file=db.get(m.GeneratedFile,(item.arguments or {}).get('file_id'))
+        if file and file.workspace_id==user.workspace_id:
+            result['file']={**{key:getattr(file,key) for key in ('id','title','filename','kind','size','sha256','created_at','workflow_id')},
+                            'download_url':f'/api/files/{file.id}/download'}
+    return result
 
 @app.post('/api/approvals/{id}/decision')
 def decision(id:str,body:s.Decision,user=Depends(current_user),db=Depends(get_db)):
     return data(decide(db,user,id,body))
+
+@app.post('/api/approvals/{id}/cancel')
+def cancel_approval(id:str,user=Depends(current_user),db=Depends(get_db)):
+    item=db.scalar(select(m.Approval).where(m.Approval.id==id).with_for_update())
+    if not item:raise HTTPException(404,'Không tìm thấy yêu cầu phê duyệt.')
+    if item.user_id!=user.id:raise HTTPException(403,'Chỉ người tạo yêu cầu mới có thể hủy.')
+    if item.status!='pending':raise HTTPException(409,'Yêu cầu đã được xử lý, không thể hủy.')
+    wf=db.scalar(select(m.Workflow).where(m.Workflow.id==item.workflow_id).with_for_update())
+    if not wf or wf.status!='waiting_approval':raise HTTPException(409,'Yêu cầu không còn chờ phê duyệt.')
+    item.status='cancelled';wf.status='cancelled';wf.cancel_requested=True
+    message=f"Yêu cầu phê duyệt {item.arguments.get('title') or item.arguments.get('name') or ''} đã được người tạo hủy."
+    wf.result={**(wf.result or {}),'summary':message,'approval_status':'cancelled'}
+    if wf.conversation_id:db.add(m.Message(conversation_id=wf.conversation_id,role='assistant',content=message))
+    db.add(m.ApprovalDecision(approval_id=item.id,user_id=user.id,revision=item.revision,decision='cancelled',
+                              reason='Người tạo đã hủy yêu cầu.',arguments={'status':'pending'}))
+    recipient_ids=set((item.arguments or {}).get('target_user_ids',[]))
+    target_roles=(item.arguments or {}).get('target_roles',[])
+    if target_roles:
+        for person in db.scalars(select(m.User).where(m.User.workspace_id==user.workspace_id,m.User.active.is_(True),
+                m.User.registration_pending.is_(False),m.User.role.in_(target_roles))):
+            if 'approvals.decide' in permissions(db,person):recipient_ids.add(person.id)
+    for recipient_id in recipient_ids:
+        if recipient_id!=user.id and not db.scalar(select(m.Notification.id).where(
+                m.Notification.user_id==recipient_id,m.Notification.workflow_id==wf.id,m.Notification.kind=='approval_cancelled')):
+            db.add(m.Notification(user_id=recipient_id,workflow_id=wf.id,kind='approval_cancelled',title='Yêu cầu phê duyệt đã bị hủy'))
+    emit(db,wf,'cancelled',{'message':message,'approval_id':item.id})
+    audit(db,user,'approval.cancelled',item.id,{'type':item.tool,'reason':'requester_cancelled'},wf.id)
+    db.commit()
+    return data(item)
 
 @app.get('/api/reports')
 def reports(user=Depends(current_user),db=Depends(get_db),q:str='',page_number:int=1,days:int=90,creator:str=''):

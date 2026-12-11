@@ -279,6 +279,45 @@ def workbook(title,table,source):
 
 def metadata(a):return {'id':a.id,'title':a.title,'filename':a.filename,'kind':a.kind,'size':a.size,'sha256':a.sha256,'created_at':a.created_at.isoformat(),'download_url':f'/api/files/{a.id}/download','workflow_id':a.workflow_id}
 
+def personalize_leave_application(db,user,wf,source):
+    if source.kind!='docx' or 'mẫu đơn xin nghỉ phép' not in (source.title+' '+source.filename).casefold():return source
+    document=WordDocument(io.BytesIO(source.content))
+    today=datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%d/%m/%Y')
+    contact=user.phone or user.email
+    department=' / '.join(value for value in (user.department,user.job_title) if value)
+    replacements={'Mẫu đơn xin nghỉ phép':'Đơn xin nghỉ phép','[Họ và tên]':user.name,
+                  '[dd/mm/yyyy]':today,'[Số điện thoại hoặc email liên hệ]':contact}
+    if department:replacements['[Bộ phận và chức danh]']=department
+    def paragraphs(container):
+        yield from container.paragraphs
+        for table in container.tables:
+            for row in table.rows:
+                for cell in row.cells:yield from paragraphs(cell)
+    parts=[document]
+    for section in document.sections:
+        parts.extend((section.header,section.footer,section.first_page_header,section.first_page_footer,
+                      section.even_page_header,section.even_page_footer))
+    for paragraph in (paragraph for part in parts for paragraph in paragraphs(part)):
+        original=paragraph.text
+        updated=original
+        for old,new in replacements.items():updated=updated.replace(old,new)
+        if 'đây là mẫu tham khảo' in updated.casefold():
+            updated='Đơn xin nghỉ phép do nhân viên lập để gửi cấp quản lý xem xét.'
+        if updated!=original:
+            if paragraph.runs:
+                paragraph.runs[0].text=updated
+                for run in paragraph.runs[1:]:run.text=''
+            else:paragraph.add_run(updated)
+    output=io.BytesIO();document.save(output);content=output.getvalue()
+    digest=hashlib.sha256(content).hexdigest()
+    file=m.GeneratedFile(user_id=user.id,workspace_id=user.workspace_id,workflow_id=wf.id,kind='docx',
+        title='Đơn xin nghỉ phép',filename='Don-xin-nghi-phep.docx',content=content,size=len(content),
+        sha256=digest,request_hash=hashlib.sha256((source.id+wf.id+user.id).encode()).hexdigest(),
+        source={**(source.source or {}),'derived_from_file_id':source.id,'derived_from_title':source.title})
+    db.add(file);db.flush()
+    audit(db,user,'file.generated',file.id,{'kind':'docx','source':'leave_application','derived_from':source.id,'bytes':len(content),'sha256':digest},wf.id)
+    return file
+
 def create_file(db,user,wf,args,kind):
     require(db,user,'agents.run')
     digest=hashlib.sha256(json.dumps(args,ensure_ascii=False,sort_keys=True,allow_nan=False).encode()).hexdigest()
@@ -326,18 +365,25 @@ def listing(conversation_id:str='',workflow_id:str='',user=Depends(current_user)
         rows.append(metadata(a))
     return {'items':rows}
 
+def accessible_file(db,user,id):
+    a=db.scalar(select(m.GeneratedFile).where(m.GeneratedFile.id==id,m.GeneratedFile.workspace_id==user.workspace_id))
+    if not a:raise HTTPException(404,'Không tìm thấy tệp trong workspace của bạn.')
+    if a.user_id!=user.id:
+        requests=db.scalars(select(m.Approval).join(m.Workflow,m.Workflow.id==m.Approval.workflow_id).join(m.User,m.User.id==m.Workflow.user_id).where(
+            m.User.workspace_id==user.workspace_id,m.Approval.tool=='approve_document'))
+        if not any((request.arguments or {}).get('file_id')==a.id and user.id in (request.arguments or {}).get('target_user_ids',[]) for request in requests):
+            raise HTTPException(404,'Tệp chưa được chia sẻ với bạn qua yêu cầu phê duyệt.')
+    check_access(db,user,a)
+    return a
+
 @router.get('/{id}/download')
 def download(id:str,user=Depends(current_user),db=Depends(get_db)):
-    a=db.scalar(select(m.GeneratedFile).where(m.GeneratedFile.id==id,m.GeneratedFile.user_id==user.id,m.GeneratedFile.workspace_id==user.workspace_id))
-    if not a:raise HTTPException(404,'Không tìm thấy tệp của bạn.')
-    check_access(db,user,a);audit(db,user,'file.downloaded',a.id,{'sha256':a.sha256});db.commit()
+    a=accessible_file(db,user,id);audit(db,user,'file.downloaded',a.id,{'sha256':a.sha256});db.commit()
     return Response(a.content,media_type=MIMES[a.kind],headers={'Content-Disposition':f'attachment; filename="{a.filename}"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
 
 @router.get('/{id}/preview')
 def preview(id:str,response:Response,sheet:int=Query(default=0,ge=0),page:int=Query(default=1,ge=1),page_size:int=Query(default=50,ge=10,le=100),user=Depends(current_user),db=Depends(get_db)):
-    a=db.scalar(select(m.GeneratedFile).where(m.GeneratedFile.id==id,m.GeneratedFile.user_id==user.id,m.GeneratedFile.workspace_id==user.workspace_id))
-    if not a:raise HTTPException(404,'Không tìm thấy tệp của bạn.')
-    check_access(db,user,a)
+    a=accessible_file(db,user,id)
     from .office_preview import excel,word
     result=excel(a.content,sheet,page,page_size) if a.kind=='xlsx' else word(a.content)
     response.headers['Cache-Control']='private, no-store'

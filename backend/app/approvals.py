@@ -18,7 +18,9 @@ def decide(db,user,approval_id,body):
         raise HTTPException(409,'Phê duyệt đã thay đổi hoặc đã được xử lý. Hãy tải lại.')
     wf=db.scalar(select(Workflow).where(Workflow.id==item.workflow_id).with_for_update())
     from .agent_runtime import can_view_run
-    if not wf or not can_view_run(db,user,wf):raise HTTPException(404,'Không tìm thấy phê duyệt trong workspace của bạn.')
+    arguments=item.arguments or {}
+    targeted=(user.id in arguments.get('target_user_ids',[]) or user.role in arguments.get('target_roles',[]))
+    if not wf or (not can_view_run(db,user,wf) and not targeted):raise HTTPException(404,'Không tìm thấy phê duyệt trong workspace của bạn.')
     if utc(item.expires_at)<=now():
         item.status='expired'
         wf.status='failed'
@@ -31,6 +33,29 @@ def decide(db,user,approval_id,body):
         raise HTTPException(409,'Workflow không còn chờ phê duyệt.')
     if item.user_id==user.id:
         raise HTTPException(403,'Người tạo đề xuất không được tự phê duyệt, sửa hoặc từ chối đề xuất của mình. Hãy nhờ Admin hoặc Manager khác xử lý.')
+    if item.tool=='approve_document':
+        if user.id not in (item.arguments or {}).get('target_user_ids',[]):
+            raise HTTPException(403,'Yêu cầu tài liệu này không được gửi đến bạn.')
+        if body.decision=='revision':raise HTTPException(422,'Phê duyệt tài liệu chỉ hỗ trợ duyệt hoặc từ chối.')
+        if body.decision=='rejected' and not body.reason.strip():raise HTTPException(422,'Cần lý do từ chối.')
+        previous_arguments=dict(item.arguments)
+        item.status=body.decision
+        item.approved_revision=item.revision if body.decision=='approved' else None
+        wf.status='completed' if body.decision=='approved' else 'failed'
+        message=(f"Tài liệu {item.arguments.get('title','')} đã được phê duyệt." if body.decision=='approved'
+                 else f"Tài liệu {item.arguments.get('title','')} bị từ chối: {body.reason.strip()}")
+        wf.result={**(wf.result or {}),'summary':message,'approval_status':body.decision}
+        if body.decision=='rejected':wf.error=message
+        emit(db,wf,wf.status,{'message':message,'approval_id':item.id})
+        if wf.conversation_id:db.add(Message(conversation_id=wf.conversation_id,role='assistant',content=message))
+        db.add(ApprovalDecision(approval_id=item.id,user_id=user.id,revision=body.revision,decision=body.decision,reason=body.reason,
+                                arguments={'before':previous_arguments,'after':item.arguments}))
+        title='Tài liệu đã được phê duyệt' if body.decision=='approved' else 'Tài liệu bị từ chối'
+        if not db.scalar(select(Notification.id).where(Notification.user_id==wf.user_id,Notification.workflow_id==wf.id,Notification.kind=='approval_'+body.decision)):
+            db.add(Notification(user_id=wf.user_id,workflow_id=wf.id,kind='approval_'+body.decision,title=title))
+        audit(db,user,'approval.'+body.decision,item.id,{'revision':body.revision,'reason':body.reason,'type':'document'},wf.id)
+        db.commit()
+        return item
     inv=db.get(Inventory,item.arguments['product_id'])
     if not inv:raise HTTPException(409,'Sản phẩm không còn dữ liệu tồn kho hợp lệ.')
     previous_arguments=dict(item.arguments)
